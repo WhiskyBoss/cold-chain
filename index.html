@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>冷鏈溫度模擬 Cold Chain</title>
+<style>
+:root{--bg:#0b1620;--card:#12222f;--card2:#0f1c28;--ink:#e8f2f8;--mut:#9db8c8;--acc:#38bdf8;--acc2:#f59e0b;--bad:#f87171;--ok:#34d399;--line:#23404f}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC","PingFang TC",sans-serif;background:linear-gradient(180deg,#08121b,var(--bg));color:var(--ink);line-height:1.55}
+header{padding:22px 16px 6px;max-width:1080px;margin:auto}h1{margin:0;font-size:clamp(24px,5vw,38px);letter-spacing:.02em}h1 .en{color:var(--acc);font-size:.55em;display:block;letter-spacing:.18em;text-transform:uppercase}
+.sub{color:var(--mut);max-width:760px}main{max-width:1080px;margin:auto;padding:12px 16px 28px;display:grid;gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}h2{margin:0 0 10px;font-size:18px}h3{margin:14px 0 6px;font-size:15px;color:var(--acc)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px 14px}
+label{font-size:13px;color:var(--mut);display:grid;gap:4px}label b{color:var(--ink);font-weight:600}
+input[type=range]{width:100%;accent-color:var(--acc)}select,input[type=number]{background:var(--card2);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px;font-size:15px;width:100%}
+.val{color:var(--acc);font-variant-numeric:tabular-nums}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
+.stat{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:12px}.stat .k{font-size:12px;color:var(--mut)}.stat .v{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums}.stat .u{font-size:12px;color:var(--mut)}
+.stat.warn .v{color:var(--bad)}.stat.good .v{color:var(--ok)}
+canvas{width:100%;height:auto;display:block;background:#0a1824;border:1px solid var(--line);border-radius:10px}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:13px;color:var(--mut);margin-top:8px}.sw{display:inline-block;width:18px;height:3px;vertical-align:middle;margin-right:5px;border-radius:2px}
+table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right}th:first-child,td:first-child{text-align:left}th{color:var(--mut);font-weight:600}
+.scroll{overflow-x:auto}code{background:#0a1824;padding:1px 5px;border-radius:5px;color:#bae6fd}
+.note{color:var(--mut);font-size:13.5px}.alert{border-left:4px solid var(--acc2);padding:8px 12px;background:#1c1a10;border-radius:0 10px 10px 0;font-size:14px}
+footer{max-width:1080px;margin:auto;padding:0 16px 30px;color:var(--mut);font-size:12.5px}
+@media(max-width:560px){.stat .v{font-size:20px}th,td{padding:5px 5px}}
+</style>
+</head>
+<body>
+<header>
+<h1>❄️ 冷鏈溫度模擬<span class="en">Cold Chain Thermal Simulator</span></h1>
+<p class="sub">冷藏櫃／冷藏車的雙節點熱模型：櫃內空氣與貨品各有熱容量，耦合傳熱、箱體漏熱、開門滲入、貨品呼吸熱與冷機比例控制，用 RK4 積分整段路線，估算溫度逸出（excursion）與保存期限損失。</p>
+</header>
+<main>
+<section class="card">
+<h2>情境與參數</h2>
+<div class="grid">
+<label><b>貨品預設</b><select id="preset">
+<option value="produce">蔬果冷藏（4°C）</option>
+<option value="vaccine">疫苗冷鏈（5°C，2–8°C）</option>
+<option value="meat">鮮肉冷藏（0°C）</option>
+<option value="frozen">冷凍食品（−18°C）</option>
+<option value="icecream">冰淇淋（−22°C）</option>
+</select></label>
+<label><b>路線時長</b><span class="val" id="v-duration"></span><input type="range" id="duration" min="4" max="96" step="2" value="48"></label>
+<label><b>設定溫度 °C</b><span class="val" id="v-setpoint"></span><input type="range" id="setpoint" min="-25" max="15" step="0.5" value="4"></label>
+<label><b>貨品初始溫度 °C</b><span class="val" id="v-tInit"></span><input type="range" id="tInit" min="-25" max="30" step="0.5" value="6"></label>
+<label><b>環境平均溫度 °C</b><span class="val" id="v-ambMean"></span><input type="range" id="ambMean" min="-5" max="40" step="1" value="28"></label>
+<label><b>環境日夜振幅 °C</b><span class="val" id="v-ambAmp"></span><input type="range" id="ambAmp" min="0" max="12" step="0.5" value="5"></label>
+<label><b>箱體漏熱 UA (W/K)</b><span class="val" id="v-ua"></span><input type="range" id="ua" min="5" max="120" step="1" value="38"></label>
+<label><b>冷機最大冷量 (kW)</b><span class="val" id="v-capacity"></span><input type="range" id="capacity" min="1" max="20" step="0.5" value="7"></label>
+<label><b>貨品重量 (公噸)</b><span class="val" id="v-mass"></span><input type="range" id="mass" min="1" max="26" step="0.5" value="12"></label>
+<label><b>呼吸熱 @設定溫 (mW/kg)</b><span class="val" id="v-resp"></span><input type="range" id="resp" min="0" max="300" step="5" value="45"></label>
+<label><b>開門次數（全程）</b><span class="val" id="v-doors"></span><input type="range" id="doors" min="0" max="40" step="1" value="8"></label>
+<label><b>每次開門（分鐘）</b><span class="val" id="v-doorMin"></span><input type="range" id="doorMin" min="1" max="60" step="1" value="12"></label>
+<label><b>溫度上限（逸出門檻）°C</b><span class="val" id="v-limit"></span><input type="range" id="limit" min="-20" max="20" step="0.5" value="7"></label>
+<label><b>名義保存期限（天）</b><span class="val" id="v-shelfDays"></span><input type="range" id="shelfDays" min="2" max="180" step="1" value="21"></label>
+</div>
+<p class="note">開門事件平均分布於全程（第一扇在路線 1/(n+1) 處）。呼吸熱以 Q<sub>10</sub>=2.4 隨貨溫上升；劣化速率以 Q<sub>10</sub>=2.8 相對設定溫度計。冷機為比例控制：櫃溫高於設定 2 K 時達滿載冷量。</p>
+</section>
+
+<section class="card">
+<h2>溫度歷程</h2>
+<canvas id="chart" width="1000" height="420" aria-label="溫度歷程圖"></canvas>
+<div class="legend">
+<span><span class="sw" style="background:#38bdf8"></span>貨品溫度</span>
+<span><span class="sw" style="background:#34d399"></span>櫃內空氣</span>
+<span><span class="sw" style="background:#f59e0b"></span>環境溫度</span>
+<span><span class="sw" style="background:#f87171"></span>逸出上限</span>
+<span>▾ 開門事件</span>
+</div>
+</section>
+
+<section class="card">
+<h2>結果</h2>
+<div class="stats">
+<div class="stat" id="s-maxTp"><div class="k">貨品最高溫</div><div class="v" id="r-maxTp">–</div><div class="u">°C</div></div>
+<div class="stat" id="s-exc"><div class="k">逸出時數（貨溫&gt;上限）</div><div class="v" id="r-excHours">–</div><div class="u">小時</div></div>
+<div class="stat"><div class="k">逸出度時</div><div class="v" id="r-degreeHours">–</div><div class="u">°C·h（超限積分）</div></div>
+<div class="stat"><div class="k">等效老化</div><div class="v" id="r-equivDays">–</div><div class="u">天（@設定溫度換算）</div></div>
+<div class="stat" id="s-shelf"><div class="k">保存期限消耗</div><div class="v" id="r-shelfLoss">–</div><div class="u">% 名義期限</div></div>
+<div class="stat"><div class="k">剩餘保存期限</div><div class="v" id="r-shelfLeft">–</div><div class="u">天</div></div>
+<div class="stat"><div class="k">冷機耗電估計</div><div class="v" id="r-energy">–</div><div class="u">kWh（COP 模型）</div></div>
+<div class="stat"><div class="k">冷機平均負載率</div><div class="v" id="r-duty">–</div><div class="u">% 滿載冷量</div></div>
+</div>
+<p class="alert" id="verdict" style="margin-top:12px"></p>
+</section>
+
+<section class="card">
+<h2>每 4 小時快照</h2>
+<div class="scroll"><table id="snapTable"><thead><tr><th>時間 (h)</th><th>環境 °C</th><th>空氣 °C</th><th>貨品 °C</th><th>冷量 kW</th><th>累計等效老化 (h)</th></tr></thead><tbody></tbody></table></div>
+<h3>模型方程</h3>
+<p class="note">
+<code>C<sub>a</sub>·dT<sub>a</sub>/dt = UA·(T<sub>amb</sub>−T<sub>a</sub>) + G<sub>door</sub>(t)·(T<sub>amb</sub>−T<sub>a</sub>) + hA·(T<sub>p</sub>−T<sub>a</sub>) − Q<sub>cool</sub> + Q<sub>fan</sub></code><br>
+<code>C<sub>p</sub>·dT<sub>p</sub>/dt = hA·(T<sub>a</sub>−T<sub>p</sub>) + m·r<sub>0</sub>·Q<sub>10</sub><sup>(T<sub>p</sub>−T<sub>set</sub>)/10</sup></code>，
+<code>Q<sub>cool</sub> = clamp(Q<sub>max</sub>·(T<sub>a</sub>−T<sub>set</sub>)/2, 0, Q<sub>max</sub>)</code>。
+劣化速率 <code>2.8<sup>(T<sub>p</sub>−T<sub>set</sub>)/10</sup></code> 對時間積分得等效老化；開門時滲入等效電導含潛熱倍率 1.6。步長 60 秒 RK4。
+</p>
+</section>
+</main>
+<footer>免責聲明：本頁為非營利教育用途之教學模型，參數為示意值，模擬結果不代表任何實際冷鏈設備性能，亦不可作為食品安全、藥品保存或物流決策依據；實際作業請依設備規格與主管機關規範。</footer>
+
+<script>
+"use strict";
+/* ---------- Cold-chain two-node thermal model ---------- */
+var Q10_RESP=2.4, Q10_SHELF=2.8, DOOR_G=260, LATENT=1.6, CP_PRODUCT=3600, AIR_C=2.6e6, HA_PER_TONNE=55;
+var PRESETS={
+ produce:{setpoint:4,tInit:6,resp:45,limit:7,shelfDays:21,ua:38,capacity:7,mass:12},
+ vaccine:{setpoint:5,tInit:5,resp:0,limit:8,shelfDays:60,ua:22,capacity:4,mass:3},
+ meat:{setpoint:0,tInit:2,resp:8,limit:4,shelfDays:10,ua:38,capacity:8,mass:16},
+ frozen:{setpoint:-18,tInit:-16,resp:0,limit:-15,shelfDays:120,ua:30,capacity:11,mass:18},
+ icecream:{setpoint:-22,tInit:-20,resp:0,limit:-18,shelfDays:90,ua:28,capacity:13,mass:14}
+};
+function ambientAt(p,tH){ /* peak at 15:00, tH hours from 06:00 departure */
+  var hour=6+tH;
+  return p.ambMean + p.ambAmp*Math.sin(2*Math.PI*(hour-9)/24);
+}
+function respirationW(p,Tp){ /* mW/kg at setpoint -> W, Q10 law */
+  return p.mass*1000*(p.resp/1000)*Math.pow(Q10_RESP,(Tp-p.setpoint)/10);
+}
+function degradationRate(p,Tp){ return Math.pow(Q10_SHELF,(Tp-p.setpoint)/10); }
+function doorSchedule(p){ /* evenly spaced openings: {startH,endH} */
+  var out=[],n=Math.round(p.doors),dur=p.doorMin/60;
+  for(var i=0;i<n;i++){var s=p.duration*(i+1)/(n+1);out.push({startH:s,endH:Math.min(p.duration,s+dur)});}
+  return out;
+}
+function doorOpenAt(sched,tH){for(var i=0;i<sched.length;i++){if(tH>=sched[i].startH&&tH<sched[i].endH)return true;}return false;}
+function coolingW(p,Ta){var q=p.capacity*1000*(Ta-p.setpoint)/2;return Math.max(0,Math.min(p.capacity*1000,q));}
+function derivs(p,sched,tH,Ta,Tp){
+  var Tamb=ambientAt(p,tH), hA=HA_PER_TONNE*p.mass;
+  var G=p.ua+(doorOpenAt(sched,tH)?DOOR_G*LATENT:0);
+  var Qc=coolingW(p,Ta), Qfan=Qc>0?350:60;
+  var Cp=p.mass*1000*CP_PRODUCT;
+  return {
+    dTa:(G*(Tamb-Ta)+hA*(Tp-Ta)-Qc+Qfan)/AIR_C*3600, /* K per hour */
+    dTp:(hA*(Ta-Tp)+respirationW(p,Tp))/Cp*3600,
+    Tamb:Tamb,Qcool:Qc
+  };
+}
+function simulate(p){
+  var sched=doorSchedule(p), dt=60/3600; /* 1-minute RK4 steps, t in hours */
+  var steps=Math.round(p.duration/dt);
+  var Ta=p.tInit, Tp=p.tInit, series=[];
+  var equivH=0, excH=0, degH=0, energyKwh=0, coolSum=0, maxTp=Tp, minTp=Tp;
+  var cop=Math.max(0.6, 3.2-0.045*Math.max(0,p.ambMean-p.setpoint)); /* crude COP vs lift */
+  for(var i=0;i<=steps;i++){
+    var t=i*dt, d=derivs(p,sched,t,Ta,Tp);
+    series.push({t:t,Tamb:d.Tamb,Ta:Ta,Tp:Tp,QcoolKw:d.Qcool/1000,equivH:equivH,door:doorOpenAt(sched,t)});
+    if(i===steps)break;
+    /* RK4 */
+    var k1=derivs(p,sched,t,Ta,Tp);
+    var k2=derivs(p,sched,t+dt/2,Ta+k1.dTa*dt/2,Tp+k1.dTp*dt/2);
+    var k3=derivs(p,sched,t+dt/2,Ta+k2.dTa*dt/2,Tp+k2.dTp*dt/2);
+    var k4=derivs(p,sched,t+dt,Ta+k3.dTa*dt,Tp+k3.dTp*dt);
+    Ta+=(k1.dTa+2*k2.dTa+2*k3.dTa+k4.dTa)/6*dt;
+    Tp+=(k1.dTp+2*k2.dTp+2*k3.dTp+k4.dTp)/6*dt;
+    equivH+=degradationRate(p,Tp)*dt;
+    if(Tp>p.limit){excH+=dt;degH+=(Tp-p.limit)*dt;}
+    energyKwh+=d.Qcool/1000/cop*dt; coolSum+=d.Qcool/1000;
+    if(Tp>maxTp)maxTp=Tp; if(Tp<minTp)minTp=Tp;
+  }
+  var shelfLossPct=equivH/24/p.shelfDays*100;
+  return {series:series,schedule:sched,maxTp:maxTp,minTp:minTp,finalTp:Tp,finalTa:Ta,
+    excHours:excH,degreeHours:degH,equivHours:equivH,equivDays:equivH/24,
+    shelfLossPct:shelfLossPct,shelfLeftDays:Math.max(0,p.shelfDays-equivH/24),
+    energyKwh:energyKwh,dutyPct:steps?coolSum/steps/p.capacity*100:0,cop:cop};
+}
+function analyzeSeries(series,limit,setpoint){ /* excursion stats for an arbitrary Tp series [{t,Tp}] */
+  var exc=0,deg=0,eq=0,mx=-Infinity;
+  for(var i=1;i<series.length;i++){
+    var dt=series[i].t-series[i-1].t, Tp=series[i].Tp;
+    if(Tp>mx)mx=Tp;
+    eq+=Math.pow(Q10_SHELF,(Tp-setpoint)/10)*dt;
+    if(Tp>limit){exc+=dt;deg+=(Tp-limit)*dt;}
+  }
+  if(series.length&&series[0].Tp>mx)mx=series[0].Tp;
+  return {excHours:exc,degreeHours:deg,equivHours:eq,maxTp:mx};
+}
+
+/* ---------- UI ---------- */
+var FIELDS=["duration","setpoint","tInit","ambMean","ambAmp","ua","capacity","mass","resp","doors","doorMin","limit","shelfDays"];
+function readParams(){var p={};FIELDS.forEach(function(f){p[f]=parseFloat(document.getElementById(f).value);});return p;}
+function fmt(x,d){return x.toFixed(d===undefined?1:d);}
+function drawChart(res,p){
+  var cv=document.getElementById("chart"),ctx=null;
+  try{ctx=cv&&cv.getContext?cv.getContext("2d"):null;}catch(e){ctx=null;}
+  if(!ctx)return;
+  var W=cv.width,H=cv.height,padL=52,padR=14,padT=18,padB=34;
+  ctx.clearRect(0,0,W,H);
+  var lo=Infinity,hi=-Infinity;
+  res.series.forEach(function(s){lo=Math.min(lo,s.Ta,s.Tp,s.Tamb);hi=Math.max(hi,s.Ta,s.Tp,s.Tamb);});
+  lo=Math.min(lo,p.limit)-2;hi=Math.max(hi,p.limit)+2;
+  var X=function(t){return padL+(W-padL-padR)*t/p.duration;};
+  var Y=function(v){return padT+(H-padT-padB)*(hi-v)/(hi-lo);};
+  ctx.strokeStyle="#23404f";ctx.fillStyle="#9db8c8";ctx.font="12px system-ui";ctx.lineWidth=1;
+  for(var g=0;g<=4;g++){var v=lo+(hi-lo)*g/4,y=Y(v);ctx.beginPath();ctx.moveTo(padL,y);ctx.lineTo(W-padR,y);ctx.stroke();ctx.fillText(fmt(v,0)+"°",8,y+4);}
+  for(var th=0;th<=p.duration;th+=Math.max(4,Math.round(p.duration/6/2)*2)){ctx.fillText(th+"h",X(th)-8,H-12);}
+  function line(key,color,width){ctx.strokeStyle=color;ctx.lineWidth=width;ctx.beginPath();
+    res.series.forEach(function(s,i){var x=X(s.t),y=Y(s[key]);i?ctx.lineTo(x,y):ctx.moveTo(x,y);});ctx.stroke();}
+  /* door shading */
+  ctx.fillStyle="rgba(245,158,11,.13)";
+  res.schedule.forEach(function(d){ctx.fillRect(X(d.startH),padT,Math.max(2,X(d.endH)-X(d.startH)),H-padT-padB);});
+  line("Tamb","#f59e0b",1.6);line("Ta","#34d399",1.8);line("Tp","#38bdf8",2.6);
+  ctx.strokeStyle="#f87171";ctx.setLineDash([6,5]);ctx.lineWidth=1.6;ctx.beginPath();
+  ctx.moveTo(padL,Y(p.limit));ctx.lineTo(W-padR,Y(p.limit));ctx.stroke();ctx.setLineDash([]);
+  ctx.fillStyle="#f59e0b";
+  res.schedule.forEach(function(d){var x=X(d.startH);ctx.beginPath();ctx.moveTo(x-5,padT);ctx.lineTo(x+5,padT);ctx.lineTo(x,padT+8);ctx.fill();});
+}
+function run(){
+  var p=readParams();
+  FIELDS.forEach(function(f){var el=document.getElementById("v-"+f);if(el)el.textContent=p[f];});
+  var res=simulate(p);
+  document.getElementById("r-maxTp").textContent=fmt(res.maxTp);
+  document.getElementById("r-excHours").textContent=fmt(res.excHours);
+  document.getElementById("r-degreeHours").textContent=fmt(res.degreeHours,2);
+  document.getElementById("r-equivDays").textContent=fmt(res.equivDays,2);
+  document.getElementById("r-shelfLoss").textContent=fmt(res.shelfLossPct);
+  document.getElementById("r-shelfLeft").textContent=fmt(res.shelfLeftDays);
+  document.getElementById("r-energy").textContent=fmt(res.energyKwh,0);
+  document.getElementById("r-duty").textContent=fmt(res.dutyPct,0);
+  document.getElementById("s-exc").className="stat "+(res.excHours>0.05?"warn":"good");
+  document.getElementById("s-maxTp").className="stat "+(res.maxTp>p.limit?"warn":"good");
+  document.getElementById("s-shelf").className="stat "+(res.shelfLossPct>100?"warn":res.shelfLossPct>60?"":"good");
+  var v=document.getElementById("verdict");
+  if(res.excHours<=0.05)v.textContent="✅ 全程貨溫未超過上限 "+p.limit+"°C；等效老化 "+fmt(res.equivDays,2)+" 天，消耗名義保存期限 "+fmt(res.shelfLossPct)+"% 。";
+  else v.textContent="⚠️ 貨溫超過上限 "+p.limit+"°C 共 "+fmt(res.excHours)+" 小時（"+fmt(res.degreeHours,2)+" °C·h），等效老化 "+fmt(res.equivDays,2)+" 天、消耗保存期限 "+fmt(res.shelfLossPct)+"% 。可嘗試預冷貨品、減少開門、加大冷量或改善箱體 UA。";
+  var tb=document.querySelector("#snapTable tbody");tb.innerHTML="";
+  res.series.forEach(function(s){
+    if(Math.abs(s.t%4)>1e-9&&s.t!==p.duration)return;
+    var tr=document.createElement("tr");
+    tr.innerHTML="<td>"+fmt(s.t,0)+"</td><td>"+fmt(s.Tamb)+"</td><td>"+fmt(s.Ta)+"</td><td>"+fmt(s.Tp)+"</td><td>"+fmt(s.QcoolKw,1)+"</td><td>"+fmt(s.equivH,1)+"</td>";
+    tb.appendChild(tr);
+  });
+  drawChart(res,p);
+  window.__app.last={params:p,result:res};
+  return res;
+}
+FIELDS.forEach(function(f){document.getElementById(f).addEventListener("input",run);});
+document.getElementById("preset").addEventListener("change",function(){
+  var pr=PRESETS[this.value];if(!pr)return;
+  Object.keys(pr).forEach(function(k){document.getElementById(k).value=pr[k];});
+  run();
+});
+window.__app={simulate:simulate,ambientAt:ambientAt,respirationW:respirationW,degradationRate:degradationRate,
+  doorSchedule:doorSchedule,doorOpenAt:doorOpenAt,coolingW:coolingW,analyzeSeries:analyzeSeries,
+  PRESETS:PRESETS,readParams:readParams,run:run,Q10_RESP:Q10_RESP,Q10_SHELF:Q10_SHELF,last:null};
+run();
+</script>
+</body>
+</html>
